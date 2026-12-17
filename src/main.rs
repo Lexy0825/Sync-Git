@@ -291,13 +291,17 @@ fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -
     };
     if do_autostart {
         match system::register_autostart(&exe_path) {
-            Ok(()) => {
+            Ok(method) => {
                 ui.ok(&format!(
                     "Auto-start at logon: {} {}",
                     ui.green("registered"),
-                    ui.gray("(Task \"gsync sync\")")
+                    ui.gray(&format!("({})", method))
                 ));
-                logging::log_event(&dir, "INFO", "init: autostart task registered");
+                logging::log_event(
+                    &dir,
+                    "INFO",
+                    &format!("init: autostart registered via {}", method),
+                );
             }
             Err(e) => {
                 ui.warn(&format!("Cannot register auto-start: {}", e));

@@ -227,6 +227,7 @@ fn sync_repo(
         local_head.as_deref(),
         branch_now.as_deref(),
         "pre-sync",
+        &cfg.snapshot_exclude,
         |done, total| {
             if show_progress {
                 ui.sync_progress_frame(name, &commit_short, done, total, frame_started);

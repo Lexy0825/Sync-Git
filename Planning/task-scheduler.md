@@ -1,75 +1,77 @@
-# gsync — Avvio automatico con Task Scheduler (Windows)
+# gsync — Automatic start with Task Scheduler (Windows)
 
-## 1. Build release
+## 1. Release build
 
 ```bash
 cargo build --release
 ```
 
-L'eseguibile è `target\release\gsync.exe`. Copialo in una cartella stabile, per esempio `C:\Tools\gsync\gsync.exe`.
+The executable is `target\release\gsync.exe`. Copy it to a stable folder, for example `C:\Tools\gsync\gsync.exe`.
 
-## 2. Comando da pianificare
+## 2. Command to schedule
 
 ```
 "C:\Tools\gsync\gsync.exe" sync --auto
 ```
 
-Con `--auto` gsync:
+With `--auto` gsync:
 
-- aspetta 20 s prima di usare la rete (`startup_delay_seconds`, per dare tempo a wifi/ethernet);
-- riprova 3 volte con pausa di 5 s (`network_retries`, `network_retry_delay_seconds`);
-- resta silenzioso e scrive solo il log in `%APPDATA%\gsync\logs\gsync.log`;
-- esce con codice 0 se l'unico problema è la rete;
-- esce con codice 1 per errori di autenticazione, configurazione o repo non trovata.
+- waits 20 s before using the network (`startup_delay_seconds`, to give wifi/ethernet time);
+- retries 3 times with a 5 s pause (`network_retries`, `network_retry_delay_seconds`);
+- stays silent and writes only the log in `%APPDATA%\gsync\logs\gsync.log`;
+- exits with 0 if the only problem is the network;
+- exits with 1 for authentication, configuration or repository errors.
 
-I valori si cambiano in `%APPDATA%\gsync\config.toml`.
+Change values in `%APPDATA%\gsync\config.toml`.
 
-## 2b. Oppure automatico con `gsync init`
+## 2b. Or automatic with `gsync init`
 
-`gsync init` in un terminale chiede se aggiungere gsync al PATH utente e se avviare `gsync sync --auto` al logon. In automatico:
+`gsync init` in a terminal asks to add gsync to the user PATH and to start `gsync sync --auto` at logon. Without a terminal:
 
 ```
 gsync init --add-to-path --autostart
 ```
 
-`--no-autostart` salta la domanda. Dopo aver aggiunto il PATH serve un nuovo terminale.
+`--no-autostart` skips the question. After a PATH change, open a new terminal.
 
-## 3. Creare l'attività da riga di comando
+`init` tries Task Scheduler first. If Windows answers "Access denied" (policy or missing rights), it creates a shortcut `gsync sync.lnk` in the user Startup folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`) instead. That method needs no administrator rights. To remove it, delete that shortcut.
 
-In PowerShell o cmd, come utente normale (senza amministratore):
+## 3. Create the task from the command line
+
+In PowerShell or cmd, as a normal user (no administrator):
 
 ```
 schtasks /Create /TN "gsync sync" /TR "\"C:\Tools\gsync\gsync.exe\" sync --auto" /SC ONLOGON /RL LIMITED /F
 ```
 
-- `/SC ONLOGON`: parte al login dell'utente. Usa il profilo utente e le credenziali già salvate in Git Credential Manager.
-- `/RL LIMITED`: senza privilegi di amministratore.
-- Non usare `/RU SYSTEM`: Git Credential Manager e il profilo utente non sarebbero disponibili.
+- `/SC ONLOGON`: starts at user logon. Uses the user profile and the credentials already stored in Git Credential Manager.
+- `/RL LIMITED`: no administrator rights.
+- Do not use `/RU SYSTEM`: Git Credential Manager and the user profile would not be available.
 
-Prova subito l'attività:
+Run the task now:
 
 ```
 schtasks /Run /TN "gsync sync"
 ```
 
-Rimuovere l'attività:
+Remove the task:
 
 ```
 schtasks /Delete /TN "gsync sync" /F
 ```
 
-## 4. Creare l'attività da interfaccia grafica
+## 4. Create the task from the graphical interface
 
-1. Apri "Utilità di pianificazione" (Task Scheduler).
-2. "Crea attività di base" → "All'accesso" → Avanti.
-3. Azione: "Avvia programma".
-   - Programma: `C:\Tools\gsync\gsync.exe`
-   - Argomenti: `sync --auto`
-4. Fine. Per provarla: clic destro sull'attività → "Esegui".
+1. Open "Task Scheduler".
+2. "Create Basic Task" → "At logon" → Next.
+3. Action: "Start a program".
+   - Program: `C:\Tools\gsync\gsync.exe`
+   - Arguments: `sync --auto`
+4. Finish. To test it: right click on the task → "Run".
 
-## 5. Controlli utili
+## 5. Useful checks
 
-- Prova manuale, con output colorato e senza attesa iniziale: `gsync sync` oppure `gsync sync <repo>`.
-- Leggi il log: `type %APPDATA%\gsync\logs\gsync.log` (in PowerShell: `Get-Content "$env:APPDATA\gsync\logs\gsync.log"`).
-- Se la rete parte più lentamente del previsto, aumenta `startup_delay_seconds` in `%APPDATA%\gsync\config.toml`.
-- Dopo l'avvio, guarda lo stato: `gsync status`.
+- Manual test, with colored output and no initial wait: `gsync sync` or `gsync sync <repo>`.
+- Read the log: `type %APPDATA%\gsync\logs\gsync.log` (PowerShell: `Get-Content "$env:APPDATA\gsync\logs\gsync.log"`).
+- If the network starts later than expected, increase `startup_delay_seconds` in `%APPDATA%\gsync\config.toml`.
+- After startup, check the state: `gsync status`.

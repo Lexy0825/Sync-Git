@@ -41,6 +41,7 @@ pub fn next_snapshot_id(base: &Path) -> String {
 /// Create a full copy of `source` in `<base>/<id>/`, with a `meta.json` file.
 ///
 /// When `base` is inside `source` (nest mode), the snapshot base folder itself is skipped.
+/// `exclude` lists file/folder names to skip (for example `target`, `node_modules`).
 pub fn create_snapshot(
     base: &Path,
     repo_name: &str,
@@ -48,8 +49,18 @@ pub fn create_snapshot(
     head: Option<&str>,
     branch: Option<&str>,
     reason: &str,
+    exclude: &[String],
 ) -> Result<SnapshotCreated> {
-    create_snapshot_with_progress(base, repo_name, source, head, branch, reason, |_, _| {})
+    create_snapshot_with_progress(
+        base,
+        repo_name,
+        source,
+        head,
+        branch,
+        reason,
+        exclude,
+        |_, _| {},
+    )
 }
 
 /// Same as `create_snapshot`, with a progress callback `(copied_files, total_files)`.
@@ -61,6 +72,7 @@ pub fn create_snapshot_with_progress(
     head: Option<&str>,
     branch: Option<&str>,
     reason: &str,
+    exclude: &[String],
     mut progress: impl FnMut(u64, u64),
 ) -> Result<SnapshotCreated> {
     fs::create_dir_all(base).map_err(|e| {
@@ -76,7 +88,7 @@ pub fn create_snapshot_with_progress(
         Error::Message(format!("Cannot create snapshot {}: {}", dir.display(), e))
     })?;
 
-    let total = count_files(source, Some(base)).unwrap_or(0);
+    let total = count_files(source, Some(base), exclude).unwrap_or(0);
     progress(0, total);
     let mut copied = 0u64;
     let step = (total / 100).max(1);
@@ -84,6 +96,7 @@ pub fn create_snapshot_with_progress(
         source,
         &dir,
         Some(base),
+        exclude,
         &mut copied,
         total,
         step,
@@ -117,7 +130,22 @@ pub fn create_snapshot_with_progress(
     Ok(SnapshotCreated { id, path: dir })
 }
 
-fn count_files(src: &Path, skip: Option<&Path>) -> io::Result<u64> {
+/// True if the file/folder name matches one of the exclude names (case-insensitive).
+fn is_excluded(path: &Path, exclude: &[String]) -> bool {
+    let name = match path.file_name() {
+        Some(n) => n.to_string_lossy().to_lowercase(),
+        None => return false,
+    };
+    exclude.iter().any(|pattern| {
+        let p = pattern
+            .trim()
+            .trim_end_matches(['/', '\\'])
+            .to_lowercase();
+        !p.is_empty() && p == name
+    })
+}
+
+fn count_files(src: &Path, skip: Option<&Path>, exclude: &[String]) -> io::Result<u64> {
     let mut count = 0u64;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -127,9 +155,12 @@ fn count_files(src: &Path, skip: Option<&Path>) -> io::Result<u64> {
                 continue;
             }
         }
+        if is_excluded(&path, exclude) {
+            continue;
+        }
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
-            count += count_files(&path, skip)?;
+            count += count_files(&path, skip, exclude)?;
         } else if file_type.is_file() {
             count += 1;
         }
@@ -137,10 +168,12 @@ fn count_files(src: &Path, skip: Option<&Path>) -> io::Result<u64> {
     Ok(count)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_dir_progress(
     src: &Path,
     dst: &Path,
     skip: Option<&Path>,
+    exclude: &[String],
     copied: &mut u64,
     total: u64,
     step: u64,
@@ -154,11 +187,14 @@ fn copy_dir_progress(
                 continue;
             }
         }
+        if is_excluded(&path, exclude) {
+            continue;
+        }
         let file_type = entry.file_type()?;
         let target = dst.join(entry.file_name());
         if file_type.is_dir() {
             fs::create_dir_all(&target)?;
-            copy_dir_progress(&path, &target, skip, copied, total, step, progress)?;
+            copy_dir_progress(&path, &target, skip, exclude, copied, total, step, progress)?;
         } else if file_type.is_file() {
             fs::copy(&path, &target)?;
             *copied += 1;
@@ -305,6 +341,7 @@ mod tests {
             Some("abc123"),
             Some("main"),
             "pre-sync",
+            &[],
         )
         .unwrap();
         assert!(!created.id.is_empty());
@@ -328,7 +365,7 @@ mod tests {
         assert_eq!(meta.head.as_deref(), Some("abc123"));
         assert_eq!(meta.branch.as_deref(), Some("main"));
 
-        let created2 = create_snapshot(&base, "repo", &repo, None, None, "pre-sync").unwrap();
+        let created2 = create_snapshot(&base, "repo", &repo, None, None, "pre-sync", &[]).unwrap();
         assert_ne!(created.id, created2.id);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -343,7 +380,7 @@ mod tests {
         fs::write(repo.join("sub").join("c.txt"), "c").unwrap();
         let base = dir.join("snaps");
         let mut frames: Vec<(u64, u64)> = Vec::new();
-        create_snapshot_with_progress(&base, "repo", &repo, None, None, "pre-sync", |done, total| {
+        create_snapshot_with_progress(&base, "repo", &repo, None, None, "pre-sync", &[], |done, total| {
             frames.push((done, total));
         })
         .unwrap();
@@ -351,6 +388,48 @@ mod tests {
         assert_eq!(frames.last(), Some(&(3, 3)));
         assert!(frames.iter().all(|(_, total)| *total == 3));
         assert!(frames.windows(2).all(|w| w[0].0 <= w[1].0));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_skips_excluded_names_at_any_depth() {
+        let dir = temp_dir("exclude");
+        let repo = dir.join("repo");
+        fs::create_dir_all(repo.join("target").join("debug")).unwrap();
+        fs::create_dir_all(repo.join("web").join("node_modules").join("pkg")).unwrap();
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::write(repo.join("target").join("debug").join("app.exe"), "bin").unwrap();
+        fs::write(repo.join("web").join("node_modules").join("pkg").join("index.js"), "js").unwrap();
+        fs::write(repo.join("src").join("main.rs"), "fn main() {}").unwrap();
+        fs::write(repo.join("Cargo.toml"), "[package]").unwrap();
+
+        let exclude = vec![
+            "target".to_string(),
+            "node_modules/".to_string(),
+            "  ".to_string(),
+        ];
+        let base = dir.join("snaps");
+        let mut frames: Vec<(u64, u64)> = Vec::new();
+        let created = create_snapshot_with_progress(
+            &base,
+            "repo",
+            &repo,
+            None,
+            None,
+            "pre-sync",
+            &exclude,
+            |done, total| frames.push((done, total)),
+        )
+        .unwrap();
+
+        assert!(created.path.join("src").join("main.rs").is_file());
+        assert!(created.path.join("Cargo.toml").is_file());
+        assert!(!created.path.join("target").exists());
+        assert!(!created.path.join("web").join("node_modules").exists());
+        assert!(created.path.join("web").is_dir());
+        // Only the 2 kept files are counted and copied.
+        assert_eq!(frames.first(), Some(&(0, 2)));
+        assert_eq!(frames.last(), Some(&(2, 2)));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -363,7 +442,7 @@ mod tests {
         let base = dir.join("snaps");
         fs::create_dir_all(base.join("20260101-000000")).unwrap();
         fs::create_dir_all(base.join("broken")).unwrap();
-        let s1 = create_snapshot(&base, "repo", &repo, Some("h1"), Some("main"), "pre-sync").unwrap();
+        let s1 = create_snapshot(&base, "repo", &repo, Some("h1"), Some("main"), "pre-sync", &[]).unwrap();
         let mut entries = list_snapshots(&base);
         entries.sort_by(|a, b| b.id.cmp(&a.id));
         assert!(entries.iter().any(|e| e.id == s1.id && e.meta.is_some()));

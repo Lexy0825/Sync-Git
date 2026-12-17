@@ -693,6 +693,7 @@ fn perform_restore(
     target: &Path,
     base: &Path,
     snapshot_id: &str,
+    exclude: &[String],
 ) -> Result<RestoreReport> {
     let snap_dir = base.join(snapshot_id);
     if !snap_dir.is_dir() {
@@ -718,6 +719,7 @@ fn perform_restore(
                 head.as_deref(),
                 branch.as_deref(),
                 "pre-restore",
+                exclude,
             )?;
             safety_snapshot = Some(created.id);
         }
@@ -857,7 +859,7 @@ pub fn cmd_restore(name: &str, snapshot_id: Option<&str>, ui: &Ui) -> Result<()>
         }
     }
 
-    let report = perform_restore(name, &top, &base, &id)?;
+    let report = perform_restore(name, &top, &base, &id, &cfg.snapshot_exclude)?;
 
     if repo.snapshot_mode == SnapshotMode::Nest {
         if let Ok(exclude) = git::git_path_absolute(&top, "info/exclude") {
@@ -1149,13 +1151,22 @@ mod tests {
             snapshot_mode: SnapshotMode::Global,
         };
         let base = snapshot::base_dir(&cfg, "repo", &repo, &repo_path);
-        let created = snapshot::create_snapshot(&base, "repo", &repo_path, None, None, "pre-sync").unwrap();
+        let created = snapshot::create_snapshot(
+            &base,
+            "repo",
+            &repo_path,
+            None,
+            None,
+            "pre-sync",
+            &[],
+        )
+        .unwrap();
 
         std::fs::write(repo_path.join("a.txt"), "new\n").unwrap();
         std::fs::remove_file(repo_path.join("only_old.txt")).unwrap();
         std::fs::write(repo_path.join("added.txt"), "added\n").unwrap();
 
-        let report = perform_restore("repo", &repo_path, &base, &created.id).unwrap();
+        let report = perform_restore("repo", &repo_path, &base, &created.id, &[]).unwrap();
         assert_eq!(std::fs::read_to_string(repo_path.join("a.txt")).unwrap(), "old\n");
         assert_eq!(std::fs::read_to_string(repo_path.join("only_old.txt")).unwrap(), "x\n");
         assert!(!repo_path.join("added.txt").exists());

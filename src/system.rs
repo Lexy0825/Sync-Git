@@ -1,6 +1,9 @@
 use std::path::Path;
 use std::process::Command;
 
+pub const TASK_NAME: &str = "gsync sync";
+pub const SHORTCUT_NAME: &str = "gsync sync.lnk";
+
 /// True if a folder in PATH contains gsync (so the command works from any directory).
 pub fn is_on_path() -> bool {
     let exe_name = if cfg!(windows) { "gsync.exe" } else { "gsync" };
@@ -16,7 +19,7 @@ pub fn autostart_args(exe: &Path) -> Vec<String> {
     vec![
         "/Create".to_string(),
         "/TN".to_string(),
-        "gsync sync".to_string(),
+        TASK_NAME.to_string(),
         "/TR".to_string(),
         format!("\"{}\" sync --auto", exe.display()),
         "/SC".to_string(),
@@ -27,8 +30,37 @@ pub fn autostart_args(exe: &Path) -> Vec<String> {
     ]
 }
 
+/// PowerShell script that creates a minimized shortcut to `<exe> sync --auto` in the Startup folder.
+pub fn startup_shortcut_script(exe: &Path) -> String {
+    let exe_escaped = exe.display().to_string().replace('\'', "''");
+    format!(
+        "$dir = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Startup'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; $ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut((Join-Path $dir '{}')); $s.TargetPath = '{}'; $s.Arguments = 'sync --auto'; $s.WindowStyle = 7; $s.Description = 'gsync automatic sync at logon'; $s.Save(); Write-Output 'SAVED'",
+        SHORTCUT_NAME, exe_escaped
+    )
+}
+
+/// Create the Startup folder shortcut for the current user.
+pub fn create_startup_shortcut(exe: &Path) -> Result<(), String> {
+    let out = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &startup_shortcut_script(exe),
+        ])
+        .output()
+        .map_err(|e| format!("Cannot run PowerShell: {}", e))?;
+    if out.status.success() && String::from_utf8_lossy(&out.stdout).contains("SAVED") {
+        return Ok(());
+    }
+    Err(format!(
+        "PowerShell shortcut failed: {}",
+        one_line(&String::from_utf8_lossy(&out.stderr))
+    ))
+}
+
 /// Register the Task Scheduler task "gsync sync" for the current user (no admin needed).
-pub fn register_autostart(exe: &Path) -> Result<(), String> {
+pub fn register_task(exe: &Path) -> Result<(), String> {
     let out = Command::new("schtasks")
         .args(autostart_args(exe))
         .output()
@@ -50,6 +82,22 @@ pub fn register_autostart(exe: &Path) -> Result<(), String> {
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Register auto-start at logon. Tries Task Scheduler first; if Windows denies it
+/// (policy or missing rights), creates a shortcut in the user Startup folder instead.
+/// Returns a short description of the method used.
+pub fn register_autostart(exe: &Path) -> Result<&'static str, String> {
+    match register_task(exe) {
+        Ok(()) => Ok("Task Scheduler task \"gsync sync\""),
+        Err(task_err) => match create_startup_shortcut(exe) {
+            Ok(()) => Ok("Startup folder shortcut \"gsync sync.lnk\""),
+            Err(short_err) => Err(format!(
+                "Task Scheduler: {} | Startup folder: {}",
+                task_err, short_err
+            )),
+        },
+    }
 }
 
 /// Add `dir` to the user PATH in the registry. Returns Ok(true) if added now,
@@ -98,6 +146,15 @@ mod tests {
         assert!(args.contains(&"LIMITED".to_string()));
         let tr = args.iter().find(|a| a.contains("sync --auto")).unwrap();
         assert_eq!(tr, r#""C:\Tools\gsync\gsync.exe" sync --auto"#);
+    }
+
+    #[test]
+    fn startup_script_targets_exe_and_auto_mode() {
+        let script = startup_shortcut_script(Path::new(r"C:\Tools\gsync\gsync.exe"));
+        assert!(script.contains(r"C:\Tools\gsync\gsync.exe"));
+        assert!(script.contains("gsync sync.lnk"));
+        assert!(script.contains("sync --auto"));
+        assert!(script.contains("Startup"));
     }
 
     #[test]

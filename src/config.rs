@@ -18,6 +18,8 @@ pub struct Config {
     pub startup_delay_seconds: u64,
     pub network_retries: u32,
     pub network_retry_delay_seconds: u64,
+    /// Names of files or folders skipped in snapshots (matched at any depth, case-insensitive)
+    pub snapshot_exclude: Vec<String>,
     pub repos: BTreeMap<String, RepoConfig>,
 }
 
@@ -29,6 +31,7 @@ impl Default for Config {
             startup_delay_seconds: 20,
             network_retries: 3,
             network_retry_delay_seconds: 5,
+            snapshot_exclude: vec!["target".to_string(), "node_modules".to_string()],
             repos: BTreeMap::new(),
         }
     }
@@ -186,6 +189,7 @@ mod tests {
         assert_eq!(cfg.startup_delay_seconds, 20);
         assert_eq!(cfg.network_retries, 3);
         assert_eq!(cfg.network_retry_delay_seconds, 5);
+        assert_eq!(cfg.snapshot_exclude, vec!["target", "node_modules"]);
         assert!(cfg.repos.is_empty());
     }
 
@@ -193,6 +197,7 @@ mod tests {
     fn config_roundtrip() {
         let dir = temp_dir("config");
         let mut cfg = Config::default();
+        cfg.snapshot_exclude = vec!["target".to_string(), "dist".to_string()];
         cfg.repos.insert(
             "sync-git".to_string(),
             RepoConfig {
@@ -227,6 +232,7 @@ mod tests {
         let cfg = load_config(&dir).unwrap();
         assert_eq!(cfg.snapshot_dir, r"D:\snaps");
         assert_eq!(cfg.startup_delay_seconds, 20);
+        assert_eq!(cfg.snapshot_exclude, vec!["target", "node_modules"]);
         let _ = fs::remove_dir_all(&dir);
     }
 
