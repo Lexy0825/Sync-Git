@@ -1,0 +1,3 @@
+Menu rust (xrust): https://github.com/d33pster/xmenu#demo
+Menu rust (menu_rs): https://docs.rs/menu_rs/latest/menu_rs/
+Menu rust (tbm): https://users.rust-lang.org/t/terminal-based-menu/105263
