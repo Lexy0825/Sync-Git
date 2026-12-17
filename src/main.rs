@@ -41,7 +41,15 @@ impl From<std::io::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Remove the previous executable left by `gsync update` after the old process exits.
+fn cleanup_old_binary() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::remove_file(exe.with_extension("exe.old"));
+    }
+}
+
 fn main() -> ExitCode {
+    cleanup_old_binary();
     // Accept the short form -ux as an alias of --ux.
     let args: Vec<String> = std::env::args()
         .map(|a| if a == "-ux" { "--ux".to_string() } else { a })
