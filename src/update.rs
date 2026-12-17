@@ -189,8 +189,29 @@ fn install_binary(new_exe: &Path, current: &Path) -> std::result::Result<(), Str
         let _ = fs::remove_file(&staged);
         return Err(format!("Cannot install {}: {}", current.display(), e));
     }
-    let _ = fs::remove_file(&old);
+    schedule_remove(&old);
     Ok(())
+}
+
+/// The old file is the running executable, which Windows locks until this process exits.
+/// Start a hidden helper that waits briefly and then deletes it.
+#[cfg(windows)]
+fn schedule_remove(path: &Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = format!("ping -n 3 127.0.0.1 >nul & del /f /q \"{}\"", path.display());
+    let _ = Command::new("cmd.exe")
+        .args(["/C", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+}
+
+#[cfg(not(windows))]
+fn schedule_remove(path: &Path) {
+    let _ = fs::remove_file(path);
 }
 
 pub fn cmd_update(force: bool, ui: &Ui) -> Result<ExitCode> {
