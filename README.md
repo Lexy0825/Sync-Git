@@ -4,6 +4,12 @@ A Rust command-line tool for Windows that keeps local Git repositories aligned w
 
 It is made for asynchronous work (for example with an agent on your phone): your PC aligns itself at startup and you do not lose local changes.
 
+## For agents on virtual PCs
+
+gsync is not only for people at a keyboard. AI agents that work on a virtual PC (for example Gemini or Amber) can edit a GitHub project from their own environment. Then `gsync sync` on the real Windows PC checks GitHub, saves a full snapshot of the local repository and aligns it to the latest remote commit. If the agent made a mistake, the previous state is in a snapshot and you can get it back with `gsync restore`.
+
+gsync is read-only on GitHub: the agent commits and pushes to the repository as usual, and gsync only pulls the result. Local files are never overwritten without a snapshot first.
+
 ## What it does
 
 - Checks GitHub and downloads new commits (GitHub is read-only: gsync never commits or pushes).

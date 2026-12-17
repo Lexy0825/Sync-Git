@@ -8,11 +8,11 @@
 
 ## Gestione repository
 
-- `gsync list --s`
-  Stampa la lista delle repository configurate/controllate e i percorsi delle rispettive codebase locali (opzionalmente mostrando anche branch e ultimo commit sincronizzato).
+- `gsync list --s [-ux]`
+  Stampa la lista delle repository configurate/controllate e i percorsi delle rispettive codebase locali (con commit sincronizzato e ultima sync). Senza flag usa righe semplici; con `-ux` (anche `--ux`) mostra la tabella a riquadri doppi.
 
-- `gsync list --a <path_locale_repo> <link_repo_github>`
-  Aggiunge una repository locale alla configurazione, verifica o imposta il remote GitHub ed esegue subito un confronto iniziale con la repository remota, includendola per le sincronizzazioni future.
+- `gsync list --a <path_locale_repo> <link_repo_github> [-ux]`
+  Aggiunge una repository locale alla configurazione, verifica o imposta il remote GitHub ed esegue subito un confronto iniziale con la repository remota, includendola per le sincronizzazioni future. Senza flag usa righe semplici; con `-ux` (anche `--ux`) mostra la tabella a riquadri doppi con REMOTE e LOCAL.
 
 - `gsync remove <nome_repo>`
   Rimuove una repository dal controllo di `gsync` senza cancellare i file della codebase locale (lasciando opzionalmente intatti gli snapshot già salvati).
@@ -36,3 +36,8 @@
 
 - `gsync clean [--older-than <giorni>]`
   Pulisce i vecchi file di snapshot più vecchi della soglia indicata o non più necessari.
+
+## Aggiornamento del tool
+
+- `gsync update [--force]`
+  Controlla l'ultima release su GitHub, scarica lo zip Windows, verifica la versione del binario e sostituisce `gsync.exe` in uso. `--force` reinstalla la stessa versione. Config, snapshot e avvio automatico restano invariati.
