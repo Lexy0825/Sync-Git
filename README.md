@@ -30,25 +30,29 @@ Before every sync it saves a full snapshot, so a discarded local change is alway
 
 ## See it in action
 
-```
-$ gsync list --s -ux
-◆ gsync v0.1.1
-  Safe snapshot sync for local Git repositories
+### Sync with a safety snapshot
 
-  ╔════════════╦══════════════════════════════╦═══════════════╦═════════════════════╗
-  ║ REPO       ║ LOCAL PATH                   ║ SYNCED COMMIT ║ LAST SYNC           ║
-  ╠════════════╬══════════════════════════════╬═══════════════╬═════════════════════╣
-  ║ myapp      ║ C:\Users\you\Projects\myapp  ║ 4f2a9c1       ║ 2026-12-17 21:38:01 ║
-  ╚════════════╩══════════════════════════════╩═══════════════╩═════════════════════╝
+`gsync sync` checks GitHub, saves a full snapshot of the local repository, then aligns it to the latest remote commit. If local work is discarded, gsync says so clearly and gives you the snapshot ID and the exact restore command.
 
-    1 repository
-```
+![gsync sync saving a snapshot before aligning a repository, with a warning about discarded local work](docs/screenshots/01-sync-snapshot.jpg)
 
-```
-$ gsync sync myapp
-[myapp] - [4f2a9c1]
- 50/100   ██████████▒▒▒▒▒▒▒▒▒▒
-```
+### Your repositories at a glance
+
+`gsync list --s -ux` shows every configured repository with its local path, synced commit and last sync time, in a double-line box table.
+
+![gsync list showing configured repositories in a box table](docs/screenshots/02-list.jpg)
+
+### Local state versus GitHub
+
+`gsync status` compares the local commit with the remote one and shows pending changes, the last snapshot and the last sync, so you always know where a repository stands before syncing.
+
+![gsync status showing local and remote commits, changes and last sync](docs/screenshots/03-status.jpg)
+
+### Snapshots you can restore
+
+`gsync restore` lists the saved snapshots with their creation time, commit and reason. Restoring one first snapshots the current state, so even a restore can be undone.
+
+![gsync restore listing saved snapshots with IDs, commits and reasons](docs/screenshots/04-restore.jpg)
 
 ```
 $ gsync update
