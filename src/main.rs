@@ -8,6 +8,7 @@ mod snapshot;
 mod sync;
 mod system;
 mod ui;
+mod update;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -41,7 +42,11 @@ impl From<std::io::Error> for Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    // Accept the short form -ux as an alias of --ux.
+    let args: Vec<String> = std::env::args()
+        .map(|a| if a == "-ux" { "--ux".to_string() } else { a })
+        .collect();
+    let cli = Cli::parse_from(args);
     let ui = ui::Ui::from_flags(cli.json, cli.quiet);
     match run(&cli, &ui) {
         Ok(code) => code,
@@ -88,6 +93,7 @@ fn run(cli: &Cli, ui: &ui::Ui) -> Result<ExitCode> {
             commands::cmd_clean(*older_than, *yes, ui)?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Update { force } => update::cmd_update(*force, ui),
     }
 }
 

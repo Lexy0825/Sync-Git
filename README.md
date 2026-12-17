@@ -24,15 +24,18 @@ It is made for asynchronous work (for example with an agent on your phone): your
 | Command | What it does |
 | --- | --- |
 | `gsync init` | First run: creates the config, chooses the snapshot folder, checks Git, Git Credential Manager and GitHub. Asks to add gsync to PATH and to start it at logon. |
-| `gsync list --s` | Table of configured repositories: name, local path, synced commit, last sync. |
-| `gsync list --a <LOCAL_PATH> <GITHUB_URL>` | Adds a repository: sets `origin`, checks GitHub access and compares commits. SSH links are converted to HTTPS. |
+| `gsync list --s [-ux]` | List of configured repositories: name, local path, synced commit, last sync. With `-ux` it shows the box table. |
+| `gsync list --a <LOCAL_PATH> <GITHUB_URL> [-ux]` | Adds a repository: sets `origin`, checks GitHub access and compares commits. SSH links are converted to HTTPS. With `-ux` it shows the box table. |
 | `gsync remove <REPO>` | Removes the repository from gsync. Local files and snapshots stay. |
 | `gsync nest <REPO>` | Keeps snapshots inside the repository (`.gsync-snapshots/`), ignored by git with `.git/info/exclude`. With `--global` it goes back to the global folder. |
 | `gsync sync [REPO]` | Creates the snapshot and aligns repositories with GitHub. With `--auto` (or without a terminal) it waits for the network, retries, stays silent and writes the log only. |
 | `gsync status [REPO]` | Local state versus remote: commit, changes, last snapshot, last error. |
 | `gsync restore <REPO> [ID]` | Lists snapshots or restores one. Before restoring, it saves the current state in a safety snapshot. |
 | `gsync clean [--older-than DAYS] [--yes]` | Deletes snapshots older than N days. Without `--older-than` it deletes only broken snapshot folders. It always asks for confirmation, unless `--yes` is given. |
+| `gsync update [--force]` | Downloads the latest GitHub release and installs it in place of the running `gsync.exe`. `--force` reinstalls the same version. |
 | `gsync -h` | Help with commands, flags and examples. |
+
+The `-ux` flag (also accepted as `--ux`) turns on the double-line box table UI for `list --s` and `list --a`, for example `gsync list --s -ux`.
 
 Global flags: `--json` (machine-readable output), `--quiet` (suppress normal output). CLI text is in English.
 
@@ -104,6 +107,14 @@ schtasks /Create /TN "gsync sync" /TR "\"C:\Tools\gsync\gsync.exe\" sync --auto"
 ```
 
 If Windows denies Task Scheduler ("Access denied"), `init` creates a shortcut `gsync sync.lnk` in the user Startup folder instead (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`). No administrator rights are needed. Delete that shortcut to disable auto-start.
+
+## Updating gsync
+
+```
+gsync update
+```
+
+It checks the latest release on GitHub, downloads the Windows zip, verifies the binary version and replaces the running `gsync.exe`. Use `gsync update --force` to reinstall the same version. Your config and snapshots stay unchanged.
 
 ## Configuration
 
@@ -177,6 +188,7 @@ src/auth.rs       Git Credential Manager, GitHub access, URLs
 src/git.rs        git commands
 src/config.rs     config.toml and state.json
 src/system.rs     user PATH and Task Scheduler
+src/update.rs     update from GitHub releases
 src/ui.rs         colors, double-line tables, menus, progress bar
 src/logging.rs    log and UTC dates
 Planning/         notes, spec and Task Scheduler example

@@ -15,10 +15,10 @@ pub const NEST_DIR: &str = ".gsync-snapshots";
 
 pub fn cmd_list(args: &ListArgs, ui: &Ui) -> Result<()> {
     if args.show {
-        return list_show(ui);
+        return list_show(args.ux, ui);
     }
     if args.add.len() == 2 {
-        return list_add(&args.add[0], &args.add[1], ui);
+        return list_add(&args.add[0], &args.add[1], args.ux, ui);
     }
     Err(Error::Message(
         "Use 'gsync list --s' to show repositories or 'gsync list --a <LOCAL_PATH> <GITHUB_URL>' to add one."
@@ -43,7 +43,7 @@ fn short(hash: &str) -> String {
     hash.chars().take(7).collect()
 }
 
-fn list_show(ui: &Ui) -> Result<()> {
+fn list_show(ux: bool, ui: &Ui) -> Result<()> {
     let dir = config::config_dir()?;
     let cfg = config::load_config(&dir)?;
     let state = config::load_state(&dir)?;
@@ -94,10 +94,22 @@ fn list_show(ui: &Ui) -> Result<()> {
         }));
     }
 
-    ui.box_table(
-        Some(&["REPO", "LOCAL PATH", "SYNCED COMMIT", "LAST SYNC"]),
-        &rows,
-    );
+    if ux {
+        ui.box_table(
+            Some(&["REPO", "LOCAL PATH", "SYNCED COMMIT", "LAST SYNC"]),
+            &rows,
+        );
+    } else if !ui.quiet && !ui.json {
+        for row in &rows {
+            println!(
+                "  {}  {}  {}  {}",
+                ui.cyan(&row[0]),
+                row[1],
+                row[2],
+                ui.gray(&row[3])
+            );
+        }
+    }
     ui.blank();
     let count = cfg.repos.len();
     ui.detail(&format!(
@@ -111,7 +123,7 @@ fn list_show(ui: &Ui) -> Result<()> {
     Ok(())
 }
 
-fn list_add(local_arg: &str, remote_arg: &str, ui: &Ui) -> Result<()> {
+fn list_add(local_arg: &str, remote_arg: &str, ux: bool, ui: &Ui) -> Result<()> {
     let dir = config::config_dir()?;
     let mut cfg = config::load_config(&dir)?;
     ui.header();
@@ -150,13 +162,19 @@ fn list_add(local_arg: &str, remote_arg: &str, ui: &Ui) -> Result<()> {
             name, existing.path, name
         )));
     }
-    ui.box_table(
-        None,
-        &[
-            vec!["REMOTE".to_string(), remote.clone()],
-            vec!["LOCAL".to_string(), top.display().to_string()],
-        ],
-    );
+    if ux {
+        ui.box_table(
+            None,
+            &[
+                vec!["REMOTE".to_string(), remote.clone()],
+                vec!["LOCAL".to_string(), top.display().to_string()],
+            ],
+        );
+    } else {
+        ui.ok(&format!("Repository: {}", ui.cyan_bold(&name)));
+        ui.detail(&format!("Local: {}", top.display()));
+        ui.detail(&format!("Remote: {}", remote));
+    }
 
     // 3. GitHub access check before changing anything
     let interactive = ui.can_prompt();

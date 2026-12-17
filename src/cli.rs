@@ -5,7 +5,9 @@ Examples:
   gsync init
   gsync init --autostart --add-to-path
   gsync list --s
+  gsync list --s -ux
   gsync list --a C:\\code\\myapp https://github.com/user/myapp.git
+  gsync list --a C:\\code\\myapp https://github.com/user/myapp.git -ux
   gsync nest myapp
   gsync nest myapp --global
   gsync sync
@@ -13,6 +15,7 @@ Examples:
   gsync status
   gsync restore myapp
   gsync clean --older-than 30
+  gsync update
 
 Notes:
   - Authentication uses Git Credential Manager (HTTPS only). gsync never stores tokens.
@@ -104,6 +107,13 @@ pub enum Command {
         snapshot_id: Option<String>,
     },
 
+    /// Download and install the latest release from GitHub
+    Update {
+        /// Reinstall even when the current version is already the latest
+        #[arg(long)]
+        force: bool,
+    },
+
     /// Delete old snapshots (--older-than DAYS) or broken snapshot folders (no --older-than)
     Clean {
         /// Delete snapshots older than this many days
@@ -120,6 +130,10 @@ pub struct ListArgs {
     /// Show configured repositories
     #[arg(short = 's', long = "s", conflicts_with = "add")]
     pub show: bool,
+
+    /// Show the graphical box table (works with --s and --a; also written --ux)
+    #[arg(long = "ux")]
+    pub ux: bool,
 
     /// Add a repository: --a <LOCAL_PATH> <GITHUB_URL>
     #[arg(
