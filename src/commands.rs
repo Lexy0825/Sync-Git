@@ -128,10 +128,10 @@ fn list_add(local_arg: &str, remote_arg: &str, ux: bool, ui: &Ui) -> Result<()> 
     let mut cfg = config::load_config(&dir)?;
     ui.header();
 
-    // 1. Remote URL -> HTTPS GitHub
+    // 1. Remote URL (HTTPS; SSH stays SSH on Linux)
     let (remote, changed) = auth::normalize_remote_url(remote_arg).map_err(Error::Message)?;
     if changed {
-        ui.info(&format!("Using HTTPS remote: {}", ui.cyan(&remote)));
+        ui.info(&format!("Using remote: {}", ui.cyan(&remote)));
     }
 
     // 2. Local repository

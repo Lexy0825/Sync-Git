@@ -8,7 +8,52 @@ use serde::{Deserialize, Serialize};
 use crate::{Error, Result};
 
 pub const CONFIG_VERSION: u32 = 1;
+/// Default snapshot folder on Windows. On Linux the default is `~/gitSnapshots`
+/// (see [`default_snapshot_dir`]).
+#[cfg(windows)]
 pub const DEFAULT_SNAPSHOT_DIR: &str = r"C:\gitSnapshots";
+
+/// Home folder of the current user (`USERPROFILE` on Windows, `HOME` elsewhere).
+pub fn home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let var = "USERPROFILE";
+    #[cfg(not(windows))]
+    let var = "HOME";
+    env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// Default snapshot folder for this platform: `C:\gitSnapshots` on Windows,
+/// `~/gitSnapshots` on Linux and other Unix systems.
+pub fn default_snapshot_dir() -> String {
+    #[cfg(windows)]
+    {
+        DEFAULT_SNAPSHOT_DIR.to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        default_snapshot_dir_from(home_dir().as_deref())
+    }
+}
+
+/// Linux/Unix default snapshot folder for a given home folder.
+pub fn default_snapshot_dir_from(home: Option<&Path>) -> String {
+    match home {
+        Some(h) => h.join("gitSnapshots").display().to_string(),
+        None => "~/gitSnapshots".to_string(),
+    }
+}
+
+/// XDG config folder for gsync: `$XDG_CONFIG_HOME/gsync`, or
+/// `~/.config/gsync` when `XDG_CONFIG_HOME` is unset or relative
+/// (the XDG spec says relative values must be ignored).
+pub fn xdg_config_dir(xdg: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    if let Some(x) = xdg {
+        if x.is_absolute() {
+            return Some(x.join("gsync"));
+        }
+    }
+    home.map(|h| h.join(".config").join("gsync"))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -27,7 +72,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             version: CONFIG_VERSION,
-            snapshot_dir: DEFAULT_SNAPSHOT_DIR.to_string(),
+            snapshot_dir: default_snapshot_dir(),
             startup_delay_seconds: 20,
             network_retries: 3,
             network_retry_delay_seconds: 5,
@@ -71,26 +116,41 @@ pub struct RepoState {
     pub last_error: Option<String>,
 }
 
-/// Global folder: `%APPDATA%\gsync`, or `GSYNC_CONFIG_DIR` when set (tests, portable use).
+/// Global folder: `%APPDATA%\gsync` on Windows,
+/// `$XDG_CONFIG_HOME/gsync` or `~/.config/gsync` on Linux.
+/// `GSYNC_CONFIG_DIR` overrides both (tests, portable use).
 pub fn config_dir() -> Result<PathBuf> {
     if let Some(v) = env::var_os("GSYNC_CONFIG_DIR") {
         if !v.is_empty() {
             return Ok(PathBuf::from(v));
         }
     }
-    if let Some(v) = env::var_os("APPDATA") {
-        if !v.is_empty() {
-            return Ok(PathBuf::from(v).join("gsync"));
+    #[cfg(windows)]
+    {
+        if let Some(v) = env::var_os("APPDATA") {
+            if !v.is_empty() {
+                return Ok(PathBuf::from(v).join("gsync"));
+            }
         }
-    }
-    if let Some(v) = env::var_os("USERPROFILE") {
-        if !v.is_empty() {
-            return Ok(PathBuf::from(v).join(".gsync"));
+        if let Some(home) = home_dir() {
+            return Ok(home.join(".gsync"));
         }
+        Err(Error::Message(
+            "Cannot find the user config folder (APPDATA is not set).".to_string(),
+        ))
     }
-    Err(Error::Message(
-        "Cannot find the user config folder (APPDATA is not set).".to_string(),
-    ))
+    #[cfg(not(windows))]
+    {
+        let xdg = env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        xdg_config_dir(xdg.as_deref(), home_dir().as_deref()).ok_or_else(|| {
+            Error::Message(
+                "Cannot find the user config folder (HOME and XDG_CONFIG_HOME are not set)."
+                    .to_string(),
+            )
+        })
+    }
 }
 
 pub fn config_path(dir: &Path) -> PathBuf {
@@ -185,12 +245,43 @@ mod tests {
     fn default_values_match_plan() {
         let cfg = Config::default();
         assert_eq!(cfg.version, 1);
+        #[cfg(windows)]
         assert_eq!(cfg.snapshot_dir, r"C:\gitSnapshots");
+        #[cfg(not(windows))]
+        assert!(cfg.snapshot_dir.ends_with("gitSnapshots"));
         assert_eq!(cfg.startup_delay_seconds, 20);
         assert_eq!(cfg.network_retries, 3);
         assert_eq!(cfg.network_retry_delay_seconds, 5);
         assert_eq!(cfg.snapshot_exclude, vec!["target", "node_modules"]);
         assert!(cfg.repos.is_empty());
+    }
+
+    #[test]
+    fn xdg_config_dir_follows_spec() {
+        let home = Path::new("/home/leon");
+        assert_eq!(
+            xdg_config_dir(Some(Path::new("/home/leon/.cfg")), Some(home)),
+            Some(PathBuf::from("/home/leon/.cfg/gsync"))
+        );
+        assert_eq!(
+            xdg_config_dir(None, Some(home)),
+            Some(PathBuf::from("/home/leon/.config/gsync"))
+        );
+        // Relative XDG_CONFIG_HOME must be ignored.
+        assert_eq!(
+            xdg_config_dir(Some(Path::new("relative/cfg")), Some(home)),
+            Some(PathBuf::from("/home/leon/.config/gsync"))
+        );
+        assert_eq!(xdg_config_dir(None, None), None);
+    }
+
+    #[test]
+    fn linux_default_snapshot_dir_is_under_home() {
+        assert_eq!(
+            default_snapshot_dir_from(Some(Path::new("/home/leon"))),
+            "/home/leon/gitSnapshots"
+        );
+        assert_eq!(default_snapshot_dir_from(None), "~/gitSnapshots");
     }
 
     #[test]

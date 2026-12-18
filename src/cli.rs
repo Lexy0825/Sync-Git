@@ -1,5 +1,6 @@
 use clap::{Args, Parser, Subcommand};
 
+#[cfg(windows)]
 const AFTER_HELP: &str = "\
 Examples:
   gsync init
@@ -22,6 +23,30 @@ Notes:
   - GitHub is read-only: gsync never commits or pushes.
   - --auto (or no terminal): waits for the network, retries, stays silent, log only.
   - Log file: %APPDATA%\\gsync\\logs\\gsync.log
+  - Exit codes: 0 success, 1 error, 2 invalid command line";
+
+#[cfg(not(windows))]
+const AFTER_HELP: &str = "\
+Examples:
+  gsync init
+  gsync init --autostart --add-to-path
+  gsync list --s
+  gsync list --s -ux
+  gsync list --a ~/code/myapp https://github.com/user/myapp.git
+  gsync list --a ~/code/myapp git@github.com:user/myapp.git -ux
+  gsync nest myapp
+  gsync nest myapp --global
+  gsync sync
+  gsync sync myapp --auto
+  gsync status
+  gsync restore myapp
+  gsync clean --older-than 30
+
+Notes:
+  - Authentication is handled by git: any credential helper, or SSH remotes with your SSH key. gsync never stores tokens.
+  - GitHub is read-only: gsync never commits or pushes.
+  - --auto (or no terminal): waits for the network, retries, stays silent, log only.
+  - Config: $XDG_CONFIG_HOME/gsync or ~/.config/gsync. Log file: ~/.config/gsync/logs/gsync.log
   - Exit codes: 0 success, 1 error, 2 invalid command line";
 
 #[derive(Parser, Debug)]
@@ -47,15 +72,15 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// First-time setup: create config, choose snapshot folder, check Git, GCM and GitHub
+    /// First-time setup: create config, choose snapshot folder, check Git, credentials and GitHub
     Init {
-        /// Register 'gsync sync --auto' to start at Windows logon (Task Scheduler)
+        /// Register 'gsync sync --auto' to start at logon (Task Scheduler on Windows, systemd user service on Linux)
         #[arg(long)]
         autostart: bool,
         /// Do not register automatic start at logon
         #[arg(long, conflicts_with = "autostart")]
         no_autostart: bool,
-        /// Add the gsync folder to the user PATH
+        /// Make gsync runnable from any folder (user PATH on Windows, ~/.local/bin link on Linux)
         #[arg(long)]
         add_to_path: bool,
     },
@@ -85,7 +110,7 @@ pub enum Command {
         /// Repository name (all repositories when omitted)
         #[arg(value_name = "REPO")]
         name: Option<String>,
-        /// Automatic run (Task Scheduler): startup delay, retries, silent, log only
+        /// Automatic run (at logon): startup delay, retries, silent, log only
         #[arg(long)]
         auto: bool,
     },
@@ -107,7 +132,7 @@ pub enum Command {
         snapshot_id: Option<String>,
     },
 
-    /// Download and install the latest release from GitHub
+    /// Download and install the latest release from GitHub (Windows; on Linux update from source)
     Update {
         /// Reinstall even when the current version is already the latest
         #[arg(long)]

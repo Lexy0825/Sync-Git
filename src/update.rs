@@ -1,20 +1,31 @@
+#[cfg(windows)]
 use std::fs;
+#[cfg(windows)]
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
+#[cfg(windows)]
+use std::process::{Command, Stdio};
 
+#[cfg(windows)]
 use crate::auth;
+#[cfg(windows)]
 use crate::logging;
 use crate::ui::Ui;
-use crate::{Error, Result};
+use crate::Result;
+#[cfg(windows)]
+use crate::Error;
 
+#[cfg(windows)]
 const API_LATEST: &str = "https://api.github.com/repos/Lexy0825/Sync-Git/releases/latest";
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg(any(windows, test))]
 struct ReleaseAsset {
     name: String,
     url: String,
 }
 
+#[cfg(any(windows, test))]
 fn parse_release(json: &str) -> std::result::Result<(String, Vec<ReleaseAsset>), String> {
     let value: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("Invalid GitHub response: {}", e))?;
@@ -42,6 +53,7 @@ fn parse_release(json: &str) -> std::result::Result<(String, Vec<ReleaseAsset>),
     Ok((tag, assets))
 }
 
+#[cfg(any(windows, test))]
 fn choose_asset(assets: &[ReleaseAsset]) -> std::result::Result<&ReleaseAsset, String> {
     let find = |windows_only: bool, ext: &str| -> Option<&ReleaseAsset> {
         assets.iter().find(|a| {
@@ -64,10 +76,12 @@ fn choose_asset(assets: &[ReleaseAsset]) -> std::result::Result<&ReleaseAsset, S
     Err("Latest release has no .zip or .exe asset to download.".to_string())
 }
 
+#[cfg(any(windows, test))]
 fn version_from_tag(tag: &str) -> String {
     tag.trim().trim_start_matches(['v', 'V']).to_string()
 }
 
+#[cfg(any(windows, test))]
 fn version_from_output(output: &str) -> Option<String> {
     let mut parts = output.split_whitespace();
     let first = parts.next()?;
@@ -77,6 +91,7 @@ fn version_from_output(output: &str) -> Option<String> {
     parts.next().map(|s| s.to_string())
 }
 
+#[cfg(windows)]
 fn http_get(url: &str) -> std::result::Result<String, String> {
     let out = Command::new("curl")
         .args([
@@ -102,6 +117,7 @@ fn http_get(url: &str) -> std::result::Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+#[cfg(windows)]
 fn download(url: &str, dest: &Path) -> std::result::Result<(), String> {
     let out = Command::new("curl")
         .args([
@@ -128,6 +144,7 @@ fn download(url: &str, dest: &Path) -> std::result::Result<(), String> {
     }
 }
 
+#[cfg(windows)]
 fn find_gsync_exe(dir: &Path) -> Option<PathBuf> {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
@@ -149,6 +166,7 @@ fn find_gsync_exe(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+#[cfg(windows)]
 fn extract_zip(zip: &Path, dest: &Path) -> std::result::Result<(), String> {
     fs::create_dir_all(dest).map_err(|e| format!("Cannot create {}: {}", dest.display(), e))?;
     let zip_s = zip.display().to_string().replace('\'', "''");
@@ -173,6 +191,7 @@ fn extract_zip(zip: &Path, dest: &Path) -> std::result::Result<(), String> {
 
 /// Replace the running executable: copy the new file next to it, rename the old one,
 /// then move the new one in place. The old file is removed if Windows allows it.
+#[cfg(windows)]
 fn install_binary(new_exe: &Path, current: &Path) -> std::result::Result<(), String> {
     let staged = current.with_extension("exe.new");
     let old = current.with_extension("exe.old");
@@ -197,6 +216,31 @@ fn install_binary(new_exe: &Path, current: &Path) -> std::result::Result<(), Str
 
 pub fn cmd_update(force: bool, ui: &Ui) -> Result<ExitCode> {
     ui.header();
+    #[cfg(not(windows))]
+    {
+        // Releases currently ship a Windows executable only. Never download
+        // that on Linux: explain how to update instead.
+        let _ = force;
+        let current_version = env!("CARGO_PKG_VERSION").to_string();
+        ui.info(&format!(
+            "Current version: {}",
+            ui.cyan(&format!("v{}", current_version))
+        ));
+        ui.warn("Automatic update is Windows-only for now: releases ship a Windows executable.");
+        ui.detail("On Linux, update from source: git pull in your gsync clone, then 'cargo build --release' (or 'cargo install --path .').");
+        ui.detail("A Linux release asset will make 'gsync update' work here too.");
+        if ui.json {
+            ui.emit_json(&serde_json::json!({
+                "ok": true,
+                "current": current_version,
+                "updated": false,
+                "reason": "automatic update is Windows-only for now",
+            }));
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(windows)]
+    {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let current_exe = std::env::current_exe()
         .map_err(|e| Error::Message(format!("Cannot find the gsync executable path: {}", e)))?;
@@ -316,6 +360,7 @@ pub fn cmd_update(force: bool, ui: &Ui) -> Result<ExitCode> {
         }));
     }
     Ok(ExitCode::SUCCESS)
+    }
 }
 
 #[cfg(test)]

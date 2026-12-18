@@ -43,6 +43,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Remove the previous executable left by `gsync update` after the old process exits.
 fn cleanup_old_binary() {
+    #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(exe.with_extension("exe.old"));
     }
@@ -121,6 +122,28 @@ fn report_error(ui: &ui::Ui, msg: &str) {
     }
 }
 
+fn autostart_prompt() -> &'static str {
+    #[cfg(windows)]
+    {
+        "Start 'gsync sync --auto' at Windows logon (Task Scheduler)?"
+    }
+    #[cfg(not(windows))]
+    {
+        "Start 'gsync sync --auto' at login (systemd user service)?"
+    }
+}
+
+fn autostart_manual_hint() -> &'static str {
+    #[cfg(windows)]
+    {
+        "You can add it manually: see Planning/task-scheduler.md"
+    }
+    #[cfg(not(windows))]
+    {
+        "You can add it manually: create ~/.config/systemd/user/gsync.service and run 'systemctl --user enable gsync.service', or an entry in ~/.config/autostart/"
+    }
+}
+
 fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -> Result<()> {
     let dir = config::config_dir()?;
     ui.header();
@@ -134,8 +157,11 @@ fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -
     let existing = config::try_load_config(&dir)?;
     let interactive = ui.can_prompt();
     let snapshot_dir = if interactive {
+        #[cfg(windows)]
         let start = PathBuf::from(r"C:\");
-        let default_new = PathBuf::from(config::DEFAULT_SNAPSHOT_DIR);
+        #[cfg(not(windows))]
+        let start = config::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        let default_new = PathBuf::from(config::default_snapshot_dir());
         match ui.folder_picker(&start, &default_new)? {
             Some(p) => p.display().to_string(),
             None => return Err(Error::Message("Cancelled".to_string())),
@@ -144,7 +170,7 @@ fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -
         existing
             .as_ref()
             .map(|c| c.snapshot_dir.clone())
-            .unwrap_or_else(|| config::DEFAULT_SNAPSHOT_DIR.to_string())
+            .unwrap_or_else(config::default_snapshot_dir)
     };
 
     let snap_path = PathBuf::from(&snapshot_dir);
@@ -180,15 +206,16 @@ fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -
         &format!("init: config saved at {}", config::config_path(&dir).display()),
     );
 
-    // 4. Git Credential Manager
-    let gcm = auth::gcm_installed().map_err(Error::Message)?;
-    if !gcm {
-        return Err(Error::Message(
-            "Git Credential Manager is not configured as credential helper.\nFix it with:\n  git config --global credential.helper manager\nThen run 'gsync init' again."
-                .to_string(),
-        ));
+    // 4. Git credentials (GCM on Windows; any helper or SSH on Linux)
+    match auth::check_credentials().map_err(Error::Message)? {
+        Some(desc) => ui.ok(&format!("Git credentials: {}", ui.green(&desc))),
+        None => {
+            ui.warn("No git credential helper configured.");
+            ui.detail(
+                "Public repositories work as-is. For private ones, configure a credential helper or add them with their SSH URL.",
+            );
+        }
     }
-    ui.ok(&format!("Git Credential Manager: {}", ui.green("found")));
 
     // 5. GitHub access
     let probe_url = auth::PROBE_URL;
@@ -230,7 +257,7 @@ fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -
         }
     }
 
-    // 6. Global command (PATH) and start at Windows logon
+    // 6. Global command (PATH) and start at logon
     let exe_path = std::env::current_exe()
         .map_err(|e| Error::Message(format!("Cannot find the gsync executable path: {}", e)))?;
     let ask = ui.can_prompt();
@@ -242,22 +269,30 @@ fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -
             ui.gray(&exe_path.display().to_string())
         ));
     } else {
-        let do_add = add_path
-            || (ask
-                && ui.confirm(
-                    &format!(
-                        "Add {} to your user PATH so 'gsync' works from any folder?",
-                        exe_path.display()
-                    ),
-                    true,
-                )?);
+        #[cfg(windows)]
+        let add_prompt = format!(
+            "Add {} to your user PATH so 'gsync' works from any folder?",
+            exe_path.display()
+        );
+        #[cfg(not(windows))]
+        let add_prompt = format!(
+            "Link {} into ~/.local/bin so 'gsync' works from any folder?",
+            exe_path.display()
+        );
+        let do_add = add_path || (ask && ui.confirm(&add_prompt, true)?);
         if do_add {
             if let Some(exe_dir) = exe_path.parent() {
                 match system::add_to_user_path(exe_dir) {
                     Ok(true) => {
+                        #[cfg(windows)]
                         ui.ok(&format!(
                             "Added to user PATH: {}",
                             ui.cyan(&exe_dir.display().to_string())
+                        ));
+                        #[cfg(not(windows))]
+                        ui.ok(&format!(
+                            "Linked into ~/.local/bin: {}",
+                            ui.cyan(&exe_path.display().to_string())
                         ));
                         ui.detail("Open a new terminal to run 'gsync' from any folder.");
                         logging::log_event(
@@ -267,10 +302,13 @@ fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -
                         );
                     }
                     Ok(false) => {
+                        #[cfg(windows)]
                         ui.ok(&format!(
                             "Already in user PATH: {}",
                             ui.gray(&exe_dir.display().to_string())
                         ));
+                        #[cfg(not(windows))]
+                        ui.ok("Already linked in ~/.local/bin");
                     }
                     Err(e) => {
                         ui.warn(&format!("Cannot update PATH: {}", e));
@@ -296,10 +334,7 @@ fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -
     } else if no_autostart {
         false
     } else if ask {
-        ui.confirm(
-            "Start 'gsync sync --auto' at Windows logon (Task Scheduler)?",
-            true,
-        )?
+        ui.confirm(autostart_prompt(), true)?
     } else {
         false
     };
@@ -319,7 +354,7 @@ fn cmd_init(ui: &ui::Ui, auto_start: bool, no_autostart: bool, add_path: bool) -
             }
             Err(e) => {
                 ui.warn(&format!("Cannot register auto-start: {}", e));
-                ui.detail("You can add it manually: see Planning/task-scheduler.md");
+                ui.detail(autostart_manual_hint());
                 logging::log_event(&dir, "WARN", &format!("init: autostart failed: {}", e));
             }
         }

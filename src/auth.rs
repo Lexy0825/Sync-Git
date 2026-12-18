@@ -41,6 +41,18 @@ pub fn compact(text: &str) -> String {
     }
 }
 
+/// How to install Git on this platform.
+pub fn git_install_hint() -> &'static str {
+    #[cfg(windows)]
+    {
+        "Git was not found in PATH.\nInstall Git for Windows (https://git-scm.com/download/win) and run 'gsync init' again."
+    }
+    #[cfg(not(windows))]
+    {
+        "Git was not found in PATH.\nInstall it with your package manager (for example 'sudo apt install git' or 'sudo dnf install git') and run 'gsync init' again."
+    }
+}
+
 /// Check that git is available in PATH. Returns the version line.
 pub fn check_git() -> Result<String, String> {
     match Command::new("git")
@@ -60,15 +72,13 @@ pub fn check_git() -> Result<String, String> {
             "Git is installed but 'git --version' failed: {}",
             compact(&String::from_utf8_lossy(&o.stderr))
         )),
-        Err(e) if e.kind() == IoErrorKind::NotFound => Err(
-            "Git was not found in PATH.\nInstall Git for Windows (https://git-scm.com/download/win) and run 'gsync init' again."
-                .to_string(),
-        ),
+        Err(e) if e.kind() == IoErrorKind::NotFound => Err(git_install_hint().to_string()),
         Err(e) => Err(format!("Cannot run git: {}", e)),
     }
 }
 
 /// True if one of the configured helpers is Git Credential Manager.
+#[cfg(any(windows, test))]
 pub fn helpers_include_gcm(stdout: &str) -> bool {
     stdout
         .lines()
@@ -76,19 +86,64 @@ pub fn helpers_include_gcm(stdout: &str) -> bool {
         .any(|h| !h.is_empty() && h.contains("manager"))
 }
 
-/// Check that Git Credential Manager is the configured credential helper.
-pub fn gcm_installed() -> Result<bool, String> {
+/// Configured git credential helpers (empty when none is set).
+pub fn credential_helpers() -> Result<Vec<String>, String> {
     let out = git::run_git(&["config", "--get-all", "credential.helper"], false)?;
     if out.success {
-        return Ok(helpers_include_gcm(&out.stdout));
+        return Ok(parse_helpers(&out.stdout));
     }
     if out.stderr.trim().is_empty() {
-        return Ok(false);
+        return Ok(Vec::new());
     }
     Err(format!(
         "Cannot read git configuration: {}",
         compact(&out.stderr)
     ))
+}
+
+pub fn parse_helpers(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+/// Check that Git Credential Manager is the configured credential helper.
+#[cfg(windows)]
+pub fn gcm_installed() -> Result<bool, String> {
+    Ok(credential_helpers()?
+        .iter()
+        .any(|h| h.to_lowercase().contains("manager")))
+}
+
+/// Check how git will authenticate to GitHub on this platform.
+///
+/// Windows keeps the original rule: Git Credential Manager is required.
+/// On Linux any configured credential helper is fine, and having none is
+/// also fine: public repositories need no login and private ones can use
+/// an SSH remote with your SSH key. Returns a short description of the
+/// setup found, or `None` when no helper is configured (Linux only).
+pub fn check_credentials() -> Result<Option<String>, String> {
+    let helpers = credential_helpers()?;
+    #[cfg(windows)]
+    {
+        if helpers.iter().any(|h| h.to_lowercase().contains("manager")) {
+            Ok(Some("Git Credential Manager".to_string()))
+        } else {
+            Err(
+                "Git Credential Manager is not configured as credential helper.\nFix it with:\n  git config --global credential.helper manager\nThen run 'gsync init' again."
+                    .to_string(),
+            )
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        match helpers.first() {
+            Some(h) => Ok(Some(format!("credential helper '{}'", h))),
+            None => Ok(None),
+        }
+    }
 }
 
 /// Classify git errors from stderr.
@@ -176,10 +231,20 @@ pub fn probe_remote(url: &str, interactive: bool) -> Result<(), ProbeError> {
 
 /// Text shown when GitHub authentication is missing or expired.
 pub fn login_guide(url: &str) -> String {
-    format!(
-        "Sign in to GitHub with Git Credential Manager:\n  1. Set the helper: git config --global credential.helper manager\n  2. Start the sign-in (a browser window opens): git ls-remote {} HEAD\n  3. Run gsync again.",
-        url
-    )
+    #[cfg(windows)]
+    {
+        format!(
+            "Sign in to GitHub with Git Credential Manager:\n  1. Set the helper: git config --global credential.helper manager\n  2. Start the sign-in (a browser window opens): git ls-remote {} HEAD\n  3. Run gsync again.",
+            url
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        format!(
+            "GitHub authentication is handled by git itself, gsync never stores tokens. Options:\n  1. HTTPS with a credential helper, for example:\n       git config --global credential.helper libsecret\n     (or 'store' / 'cache' if libsecret is not available), then sign in once:\n       git ls-remote {} HEAD\n  2. SSH: add your SSH key to GitHub and add the repository with its SSH URL\n     (git@github.com:<owner>/<repo>.git).\n  3. Run gsync again.",
+            url
+        )
+    }
 }
 
 fn is_github_host(host: &str) -> bool {
@@ -212,7 +277,10 @@ fn split_owner_repo(rest: &str) -> Option<(String, String)> {
     }
 }
 
-/// Normalize a GitHub remote to HTTPS: `https://github.com/<owner>/<repo>.git`.
+/// Normalize a GitHub remote. On Windows the result is always HTTPS:
+/// `https://github.com/<owner>/<repo>.git` (Git Credential Manager flow).
+/// On Linux an SSH remote stays SSH (`git@github.com:<owner>/<repo>.git`),
+/// so your SSH key is used; HTTPS stays HTTPS.
 /// Returns `(url, changed)` where `changed` is true if the input was converted or cleaned up.
 pub fn normalize_remote_url(input: &str) -> Result<(String, bool), String> {
     let raw = input.trim();
@@ -220,8 +288,10 @@ pub fn normalize_remote_url(input: &str) -> Result<(String, bool), String> {
         return Err("Remote URL is empty.".to_string());
     }
 
+    let mut ssh = false;
     let (rest, mut changed): (&str, bool) = if let Some(r) = raw.strip_prefix("git@github.com:") {
-        (r, true)
+        ssh = true;
+        (r, cfg!(windows))
     } else if let Some(r) = raw.strip_prefix("ssh://") {
         let r = r.strip_prefix("git@").unwrap_or(r);
         let (host, path) = host_and_path(r);
@@ -231,6 +301,7 @@ pub fn normalize_remote_url(input: &str) -> Result<(String, bool), String> {
                 host
             ));
         }
+        ssh = true;
         (path, true)
     } else if let Some(r) = raw.strip_prefix("https://") {
         let (host, path) = host_and_path(r);
@@ -266,7 +337,11 @@ pub fn normalize_remote_url(input: &str) -> Result<(String, bool), String> {
         )
     })?;
 
-    let url = format!("https://github.com/{}/{}.git", owner, repo);
+    let url = if ssh && cfg!(not(windows)) {
+        format!("git@github.com:{}/{}.git", owner, repo)
+    } else {
+        format!("https://github.com/{}/{}.git", owner, repo)
+    };
     if url != raw {
         changed = true;
     }
@@ -380,12 +455,25 @@ mod tests {
 
     #[test]
     fn converts_ssh_and_http_to_https() {
+        // Windows converts SSH to HTTPS (Git Credential Manager);
+        // Linux keeps SSH so the user's SSH key is used.
         let (url, changed) = normalize_remote_url("git@github.com:owner/repo.git").unwrap();
-        assert_eq!(url, "https://github.com/owner/repo.git");
-        assert!(changed);
+        #[cfg(windows)]
+        {
+            assert_eq!(url, "https://github.com/owner/repo.git");
+            assert!(changed);
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(url, "git@github.com:owner/repo.git");
+            assert!(!changed);
+        }
 
         let (url, changed) = normalize_remote_url("ssh://git@github.com/owner/repo.git").unwrap();
+        #[cfg(windows)]
         assert_eq!(url, "https://github.com/owner/repo.git");
+        #[cfg(not(windows))]
+        assert_eq!(url, "git@github.com:owner/repo.git");
         assert!(changed);
 
         let (url, changed) = normalize_remote_url("http://github.com/owner/repo").unwrap();
@@ -425,6 +513,16 @@ mod tests {
         assert_eq!(
             h.hash.as_deref(),
             Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+    }
+
+    #[test]
+    fn parses_credential_helpers() {
+        assert_eq!(parse_helpers("libsecret\n"), vec!["libsecret"]);
+        assert_eq!(parse_helpers(""), Vec::<String>::new());
+        assert_eq!(
+            parse_helpers("cache --timeout=300\nstore\n"),
+            vec!["cache --timeout=300", "store"]
         );
     }
 
