@@ -9,8 +9,18 @@ permissions:
   contents: write
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: gsync-windows-x64.zip
+          - os: ubuntu-latest
+            asset: gsync-linux-x64.tar.gz
+          - os: macos-latest
+            asset: gsync-macos-arm64.tar.gz
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -18,15 +28,51 @@ jobs:
         run: cargo test
       - name: Build
         run: cargo build --release
-      - name: Package
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Copy-Item target/release/gsync.exe gsync.exe
           Compress-Archive -Path gsync.exe -DestinationPath gsync-windows-x64.zip
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/gsync dist/gsync
+          chmod +x dist/gsync
+          tar -czf gsync-macos-arm64.tar.gz -C dist gsync
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/gsync dist/gsync
+          chmod +x dist/gsync
+          tar -czf gsync-linux-x64.tar.gz -C dist gsync
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: ${{ matrix.asset }}
+          path: |
             gsync.exe
             gsync-windows-x64.zip
+            gsync-linux-x64.tar.gz
+            gsync-macos-arm64.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish stable release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
           generate_release_notes: true
+          prerelease: false
+          make_latest: true
