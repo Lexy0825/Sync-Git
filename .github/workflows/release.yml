@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        run: cargo test
+      - name: Build
+        run: cargo build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          Copy-Item target/release/gsync.exe gsync.exe
+          Compress-Archive -Path gsync.exe -DestinationPath gsync-windows-x64.zip
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            gsync.exe
+            gsync-windows-x64.zip
+          generate_release_notes: true
