@@ -499,6 +499,16 @@ pub fn cmd_sync(name: Option<&str>, auto_flag: bool, ui: &Ui) -> Result<ExitCode
     }
     logging::log_event(&dir, "INFO", &format!("sync: finished ({})", summary));
 
+    if cfg.notifications && !ui.json {
+        let title = format!("gsync v{}", env!("CARGO_PKG_VERSION"));
+        let body = if failed == 0 {
+            format!("Sync complete: {}", summary)
+        } else {
+            format!("Sync with errors: {}", summary)
+        };
+        crate::notify::toast(&title, &body);
+    }
+
     let ok_exit = failed == 0 || (auto && !non_network_failure);
     if ui.json {
         ui.emit_json(&serde_json::json!({

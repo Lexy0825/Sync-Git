@@ -20,10 +20,51 @@ pub fn cmd_list(args: &ListArgs, ui: &Ui) -> Result<()> {
     if args.add.len() == 2 {
         return list_add(&args.add[0], &args.add[1], args.ux, ui);
     }
+    if args.add.is_empty() && args.ux {
+        let (local, remote) = add_form_input(ui)?;
+        return list_add(&local, &remote, args.ux, ui);
+    }
+    if args.add.len() == 1 {
+        return Err(Error::Message(
+            "Give both LOCAL_PATH and GITHUB_URL: gsync list --a <LOCAL_PATH> <GITHUB_URL>, or use 'gsync list --a -ux' to type them in a table."
+                .to_string(),
+        ));
+    }
     Err(Error::Message(
-        "Use 'gsync list --s' to show repositories or 'gsync list --a <LOCAL_PATH> <GITHUB_URL>' to add one."
+        "Use 'gsync list --s' to show repositories, 'gsync list --a <LOCAL_PATH> <GITHUB_URL>' to add one, or 'gsync list --a -ux' to type them in a table."
             .to_string(),
     ))
+}
+
+/// Read the GitHub URL and the local path for `list --a -ux`.
+/// In a terminal: editable two-field table. Without a terminal: two stdin lines (URL, then path).
+fn add_form_input(ui: &Ui) -> Result<(String, String)> {
+    if ui.can_prompt() {
+        let initial = vec![String::new(), String::new()];
+        let values = ui
+            .edit_form(&["Repo github", "Repo locale"], &initial)?
+            .ok_or_else(|| Error::Message("Cancelled".to_string()))?;
+        let remote = values[0].trim().to_string();
+        let local = values[1].trim().to_string();
+        if remote.is_empty() || local.is_empty() {
+            return Err(Error::Message(
+                "Both fields are required: Repo github and Repo locale.".to_string(),
+            ));
+        }
+        return Ok((local, remote));
+    }
+    let mut lines = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut lines)
+        .map_err(|e| Error::Message(format!("Cannot read stdin: {}", e)))?;
+    let mut it = lines.lines().map(|l| l.trim()).filter(|l| !l.is_empty());
+    let remote = it.next().unwrap_or("").to_string();
+    let local = it.next().unwrap_or("").to_string();
+    if remote.is_empty() || local.is_empty() {
+        return Err(Error::Message(
+            "Provide two lines on stdin: GitHub URL first, local path second.".to_string(),
+        ));
+    }
+    Ok((local, remote))
 }
 
 pub fn not_configured_message(cfg: &Config, name: &str) -> String {
@@ -95,10 +136,13 @@ fn list_show(ux: bool, ui: &Ui) -> Result<()> {
     }
 
     if ux {
-        ui.box_table(
-            Some(&["REPO", "LOCAL PATH", "SYNCED COMMIT", "LAST SYNC"]),
-            &rows,
-        );
+        let headers = ["REPO", "LOCAL PATH", "SYNCED COMMIT", "LAST SYNC"];
+        for (i, row) in rows.iter().enumerate() {
+            if i > 0 {
+                ui.blank();
+            }
+            ui.box_table(Some(&headers), std::slice::from_ref(row));
+        }
     } else if !ui.quiet && !ui.json {
         for row in &rows {
             println!(

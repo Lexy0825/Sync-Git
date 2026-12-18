@@ -5,11 +5,11 @@
 **Your PC, always aligned with GitHub — and your local work is never lost.**
 
 [![Latest release](https://img.shields.io/github/v/release/Lexy0825/Sync-Git?style=flat-square&color=0891b2)](https://github.com/Lexy0825/Sync-Git/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2563eb?style=flat-square)](#requirements)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-2563eb?style=flat-square)](#requirements)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange?style=flat-square)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
-A fast, safe command-line tool for Windows and Linux that keeps local Git repositories in sync with GitHub.
+A fast, safe command-line tool for Windows, Linux and macOS that keeps local Git repositories in sync with GitHub.
 Before every sync it saves a full snapshot, so a discarded local change is always one command away.
 
 </div>
@@ -78,10 +78,10 @@ Agent on virtual PC ──commit + push──▶ GitHub ──gsync sync──�
 
 ## Requirements
 
-- Windows 10 or 11, or Linux.
+- Windows 10 or 11, Linux (x64) or macOS (Apple Silicon).
 - Windows: [Git for Windows](https://git-scm.com/download/win) with Git Credential Manager (included in the default installation).
 - Linux: `git` from your package manager. For private repositories, a credential helper (for example `libsecret`) or an SSH key added to GitHub.
-- Rust is needed only to build from source. The Windows release zip is ready to run; on Linux you build from source for now.
+- Rust is needed only to build from source. Ready-to-run release archives: `gsync-windows-x64.zip`, `gsync-linux-x64.tar.gz`, `gsync-macos-arm64.tar.gz`.
 
 ## Quick start
 

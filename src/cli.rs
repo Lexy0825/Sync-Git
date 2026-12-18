@@ -9,6 +9,8 @@ Examples:
   gsync list --s -ux
   gsync list --a C:\\code\\myapp https://github.com/user/myapp.git
   gsync list --a C:\\code\\myapp https://github.com/user/myapp.git -ux
+  gsync list --a -ux
+  gsync --silent
   gsync nest myapp
   gsync nest myapp --global
   gsync sync
@@ -22,6 +24,7 @@ Notes:
   - Authentication uses Git Credential Manager (HTTPS only). gsync never stores tokens.
   - GitHub is read-only: gsync never commits or pushes.
   - --auto (or no terminal): waits for the network, retries, stays silent, log only.
+  - --silent: turns system notifications on/off. The choice stays saved until changed again.
   - Log file: %APPDATA%\\gsync\\logs\\gsync.log
   - Exit codes: 0 success, 1 error, 2 invalid command line";
 
@@ -34,6 +37,8 @@ Examples:
   gsync list --s -ux
   gsync list --a ~/code/myapp https://github.com/user/myapp.git
   gsync list --a ~/code/myapp git@github.com:user/myapp.git -ux
+  gsync list --a -ux
+  gsync --silent
   gsync nest myapp
   gsync nest myapp --global
   gsync sync
@@ -46,6 +51,7 @@ Notes:
   - Authentication is handled by git: any credential helper, or SSH remotes with your SSH key. gsync never stores tokens.
   - GitHub is read-only: gsync never commits or pushes.
   - --auto (or no terminal): waits for the network, retries, stays silent, log only.
+  - --silent: turns system notifications on/off. The choice stays saved until changed again.
   - Config: $XDG_CONFIG_HOME/gsync or ~/.config/gsync. Log file: ~/.config/gsync/logs/gsync.log
   - Exit codes: 0 success, 1 error, 2 invalid command line";
 
@@ -66,8 +72,12 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub quiet: bool,
 
+    /// Turn system notifications on/off (saved until changed again)
+    #[arg(long, global = true)]
+    pub silent: bool,
+
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -160,11 +170,11 @@ pub struct ListArgs {
     #[arg(long = "ux")]
     pub ux: bool,
 
-    /// Add a repository: --a <LOCAL_PATH> <GITHUB_URL>
+    /// Add a repository: --a <LOCAL_PATH> <GITHUB_URL>. With -ux and no values, type them in a table.
     #[arg(
         short = 'a',
         long = "a",
-        num_args = 2,
+        num_args = 0..=2,
         value_names = ["LOCAL_PATH", "GITHUB_URL"],
         conflicts_with = "show"
     )]

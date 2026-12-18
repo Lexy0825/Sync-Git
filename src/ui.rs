@@ -231,6 +231,114 @@ impl Ui {
         println!("{}", rule("╚", "╩", "╝"));
     }
 
+    /// Editable two-column box table (same double-line characters as box_table).
+    /// First column is the field label, second column is the value edited with the keyboard.
+    /// Tab/Down: next field, Shift+Tab/Up: previous field, Enter: confirm, Esc: cancel.
+    /// Returns the edited values, or None when cancelled.
+    pub fn edit_form(&self, labels: &[&str], initial: &[String]) -> Result<Option<Vec<String>>> {
+        if labels.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let _guard = RawGuard::enter()?;
+        let mut values: Vec<String> = (0..labels.len())
+            .map(|i| initial.get(i).cloned().unwrap_or_default())
+            .collect();
+        let mut active = 0usize;
+        let mut drawn = 0usize;
+
+        loop {
+            let label_w = labels.iter().map(|l| visible_len(l)).max().unwrap_or(0);
+            let value_w = values
+                .iter()
+                .map(|v| visible_len(v) + 1)
+                .max()
+                .unwrap_or(0)
+                .max(45);
+            let rule = |left: &str, mid: &str, right: &str| {
+                self.gray(&format!(
+                    "  {}{}{}{}{}",
+                    left,
+                    "═".repeat(label_w + 2),
+                    mid,
+                    "═".repeat(value_w + 2),
+                    right
+                ))
+            };
+            let border = self.gray("║");
+
+            let mut lines: Vec<String> = Vec::new();
+            lines.push(rule("╔", "╦", "╗"));
+            for (i, label) in labels.iter().enumerate() {
+                if i > 0 {
+                    lines.push(rule("╠", "╬", "╣"));
+                }
+                let label_text = if i == active {
+                    self.cyan_bold(&pad(label, label_w))
+                } else {
+                    self.cyan(&pad(label, label_w))
+                };
+                let shown = if i == active {
+                    format!("{}▌", values[i])
+                } else {
+                    values[i].clone()
+                };
+                let value_text = if i == active {
+                    self.cyan_bold(&pad(&shown, value_w))
+                } else {
+                    pad(&shown, value_w)
+                };
+                lines.push(format!(
+                    "  {} {} {} {} {}",
+                    border, label_text, border, value_text, border
+                ));
+            }
+            lines.push(rule("╚", "╩", "╝"));
+            lines.push(String::new());
+            lines.push(format!(
+                "  {}",
+                self.gray("Tab/Up/Down move  type to edit  Backspace delete  Enter confirm  Esc cancel")
+            ));
+            redraw(&mut drawn, &lines)?;
+
+            match event::read()? {
+                Event::Key(k) if k.kind == KeyEventKind::Press => {
+                    if is_ctrl_c(&k) {
+                        clear_block(drawn)?;
+                        return Ok(None);
+                    }
+                    match k.code {
+                        KeyCode::Tab | KeyCode::Down => {
+                            active = (active + 1) % labels.len();
+                        }
+                        KeyCode::BackTab | KeyCode::Up => {
+                            active = if active == 0 {
+                                labels.len() - 1
+                            } else {
+                                active - 1
+                            };
+                        }
+                        KeyCode::Backspace => {
+                            values[active].pop();
+                        }
+                        KeyCode::Char(c) => {
+                            values[active].push(c);
+                        }
+                        KeyCode::Enter => {
+                            clear_block(drawn)?;
+                            return Ok(Some(values));
+                        }
+                        KeyCode::Esc => {
+                            clear_block(drawn)?;
+                            return Ok(None);
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Yes/no question. Enter picks the default. Default is No.
     pub fn confirm(&self, prompt: &str, default_yes: bool) -> Result<bool> {
         let _guard = RawGuard::enter()?;

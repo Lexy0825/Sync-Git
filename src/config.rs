@@ -65,6 +65,8 @@ pub struct Config {
     pub network_retry_delay_seconds: u64,
     /// Names of files or folders skipped in snapshots (matched at any depth, case-insensitive)
     pub snapshot_exclude: Vec<String>,
+    /// System toast notifications on sync (toggle with `gsync --silent`)
+    pub notifications: bool,
     pub repos: BTreeMap<String, RepoConfig>,
 }
 
@@ -77,6 +79,7 @@ impl Default for Config {
             network_retries: 3,
             network_retry_delay_seconds: 5,
             snapshot_exclude: vec!["target".to_string(), "node_modules".to_string()],
+            notifications: true,
             repos: BTreeMap::new(),
         }
     }
@@ -253,6 +256,7 @@ mod tests {
         assert_eq!(cfg.network_retries, 3);
         assert_eq!(cfg.network_retry_delay_seconds, 5);
         assert_eq!(cfg.snapshot_exclude, vec!["target", "node_modules"]);
+        assert!(cfg.notifications);
         assert!(cfg.repos.is_empty());
     }
 

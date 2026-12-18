@@ -4,6 +4,7 @@ mod commands;
 mod config;
 mod git;
 mod logging;
+mod notify;
 mod snapshot;
 mod sync;
 mod system;
@@ -68,7 +69,21 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli, ui: &ui::Ui) -> Result<ExitCode> {
-    match &cli.command {
+    if cli.silent {
+        toggle_notifications(ui)?;
+        if cli.command.is_none() {
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
+    let command = match &cli.command {
+        Some(c) => c,
+        None => {
+            return Err(Error::Message(
+                "No command given. Run 'gsync --help' or 'gsync --silent'.".to_string(),
+            ))
+        }
+    };
+    match command {
         Command::Init {
             autostart,
             no_autostart,
@@ -104,6 +119,25 @@ fn run(cli: &Cli, ui: &ui::Ui) -> Result<ExitCode> {
         }
         Command::Update { force } => update::cmd_update(*force, ui),
     }
+}
+
+fn toggle_notifications(ui: &ui::Ui) -> Result<()> {
+    let dir = config::config_dir()?;
+    let mut cfg = config::try_load_config(&dir)?.ok_or_else(|| {
+        Error::Message("gsync is not initialized yet. Run 'gsync init' first.".to_string())
+    })?;
+    cfg.notifications = !cfg.notifications;
+    config::save_config(&dir, &cfg)?;
+    let state = if cfg.notifications { "on" } else { "off" };
+    logging::log_event(&dir, "INFO", &format!("notifications: {}", state));
+    if cfg.notifications {
+        ui.ok(&format!("System notifications: {}", ui.green("ON")));
+    } else {
+        ui.ok(&format!("System notifications: {}", ui.yellow("OFF")));
+    }
+    ui.detail("Run 'gsync --silent' again to change it.");
+    ui.emit_json(&serde_json::json!({"ok": true, "notifications": cfg.notifications}));
+    Ok(())
 }
 
 fn report_error(ui: &ui::Ui, msg: &str) {

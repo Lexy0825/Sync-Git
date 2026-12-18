@@ -1,31 +1,25 @@
-#[cfg(windows)]
 use std::fs;
-#[cfg(windows)]
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-#[cfg(windows)]
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 
-#[cfg(windows)]
 use crate::auth;
-#[cfg(windows)]
 use crate::logging;
 use crate::ui::Ui;
-use crate::Result;
-#[cfg(windows)]
-use crate::Error;
+use crate::{Error, Result};
 
-#[cfg(windows)]
 const API_LATEST: &str = "https://api.github.com/repos/Lexy0825/Sync-Git/releases/latest";
 
+#[cfg(windows)]
+const BIN_NAME: &str = "gsync.exe";
+#[cfg(not(windows))]
+const BIN_NAME: &str = "gsync";
+
 #[derive(Debug, Clone, PartialEq)]
-#[cfg(any(windows, test))]
 struct ReleaseAsset {
     name: String,
     url: String,
 }
 
-#[cfg(any(windows, test))]
 fn parse_release(json: &str) -> std::result::Result<(String, Vec<ReleaseAsset>), String> {
     let value: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("Invalid GitHub response: {}", e))?;
@@ -53,35 +47,60 @@ fn parse_release(json: &str) -> std::result::Result<(String, Vec<ReleaseAsset>),
     Ok((tag, assets))
 }
 
-#[cfg(any(windows, test))]
-fn choose_asset(assets: &[ReleaseAsset]) -> std::result::Result<&ReleaseAsset, String> {
-    let find = |windows_only: bool, ext: &str| -> Option<&ReleaseAsset> {
-        assets.iter().find(|a| {
-            let n = a.name.to_lowercase();
-            n.ends_with(ext) && (!windows_only || n.contains("windows"))
-        })
-    };
-    if let Some(a) = find(true, ".zip") {
-        return Ok(a);
+/// Platform keyword used in release asset names for this build.
+fn platform_key() -> &'static str {
+    #[cfg(windows)]
+    {
+        "windows"
     }
-    if let Some(a) = find(true, ".exe") {
-        return Ok(a);
+    #[cfg(target_os = "macos")]
+    {
+        "macos"
     }
-    if let Some(a) = find(false, ".zip") {
-        return Ok(a);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        "linux"
     }
-    if let Some(a) = find(false, ".exe") {
-        return Ok(a);
-    }
-    Err("Latest release has no .zip or .exe asset to download.".to_string())
 }
 
-#[cfg(any(windows, test))]
+/// Pick the release asset for `platform` ("windows", "linux", "macos").
+fn choose_asset_for<'a>(
+    assets: &'a [ReleaseAsset],
+    platform: &str,
+) -> std::result::Result<&'a ReleaseAsset, String> {
+    let exts: &[&str] = if platform == "windows" {
+        &[".zip", ".exe"]
+    } else {
+        &[".tar.gz", ".zip"]
+    };
+    for ext in exts {
+        if let Some(a) = assets.iter().find(|a| {
+            let n = a.name.to_lowercase();
+            n.contains(platform) && n.ends_with(ext)
+        }) {
+            return Ok(a);
+        }
+    }
+    if let Some(a) = assets
+        .iter()
+        .find(|a| a.name.to_lowercase().contains(platform))
+    {
+        return Ok(a);
+    }
+    Err(format!(
+        "Latest release has no asset for {}. Expected a name with '{}'.",
+        platform, platform
+    ))
+}
+
+fn choose_asset(assets: &[ReleaseAsset]) -> std::result::Result<&ReleaseAsset, String> {
+    choose_asset_for(assets, platform_key())
+}
+
 fn version_from_tag(tag: &str) -> String {
     tag.trim().trim_start_matches(['v', 'V']).to_string()
 }
 
-#[cfg(any(windows, test))]
 fn version_from_output(output: &str) -> Option<String> {
     let mut parts = output.split_whitespace();
     let first = parts.next()?;
@@ -91,7 +110,6 @@ fn version_from_output(output: &str) -> Option<String> {
     parts.next().map(|s| s.to_string())
 }
 
-#[cfg(windows)]
 fn http_get(url: &str) -> std::result::Result<String, String> {
     let out = Command::new("curl")
         .args([
@@ -117,7 +135,6 @@ fn http_get(url: &str) -> std::result::Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-#[cfg(windows)]
 fn download(url: &str, dest: &Path) -> std::result::Result<(), String> {
     let out = Command::new("curl")
         .args([
@@ -144,8 +161,7 @@ fn download(url: &str, dest: &Path) -> std::result::Result<(), String> {
     }
 }
 
-#[cfg(windows)]
-fn find_gsync_exe(dir: &Path) -> Option<PathBuf> {
+fn find_binary(dir: &Path) -> Option<PathBuf> {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {
         if let Ok(rd) = fs::read_dir(&current) {
@@ -155,7 +171,7 @@ fn find_gsync_exe(dir: &Path) -> Option<PathBuf> {
                     stack.push(path);
                 } else if path
                     .file_name()
-                    .map(|n| n.to_string_lossy().eq_ignore_ascii_case("gsync.exe"))
+                    .map(|n| n.to_string_lossy().eq_ignore_ascii_case(BIN_NAME))
                     .unwrap_or(false)
                 {
                     return Some(path);
@@ -166,22 +182,40 @@ fn find_gsync_exe(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-#[cfg(windows)]
 fn extract_zip(zip: &Path, dest: &Path) -> std::result::Result<(), String> {
     fs::create_dir_all(dest).map_err(|e| format!("Cannot create {}: {}", dest.display(), e))?;
-    let zip_s = zip.display().to_string().replace('\'', "''");
-    let dest_s = dest.display().to_string().replace('\'', "''");
-    let script = format!(
-        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-        zip_s, dest_s
-    );
-    let out = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .map_err(|e| format!("Cannot run PowerShell: {}", e))?;
-    if out.status.success() {
-        Ok(())
-    } else {
+    #[cfg(windows)]
+    {
+        let zip_s = zip.display().to_string().replace('\'', "''");
+        let dest_s = dest.display().to_string().replace('\'', "''");
+        let script = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            zip_s, dest_s
+        );
+        let out = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .map_err(|e| format!("Cannot run PowerShell: {}", e))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        return Err(format!(
+            "Cannot extract zip: {}",
+            auth::compact(&String::from_utf8_lossy(&out.stderr))
+        ));
+    }
+    #[cfg(not(windows))]
+    {
+        let out = Command::new("unzip")
+            .args(["-q", "-o"])
+            .arg(zip)
+            .arg("-d")
+            .arg(dest)
+            .output()
+            .map_err(|e| format!("Cannot run unzip: {}", e))?;
+        if out.status.success() {
+            return Ok(());
+        }
         Err(format!(
             "Cannot extract zip: {}",
             auth::compact(&String::from_utf8_lossy(&out.stderr))
@@ -189,12 +223,34 @@ fn extract_zip(zip: &Path, dest: &Path) -> std::result::Result<(), String> {
     }
 }
 
+fn extract_tar_gz(archive: &Path, dest: &Path) -> std::result::Result<(), String> {
+    fs::create_dir_all(dest).map_err(|e| format!("Cannot create {}: {}", dest.display(), e))?;
+    let out = Command::new("tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .output()
+        .map_err(|e| format!("Cannot run tar: {}", e))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Cannot extract archive: {}",
+            auth::compact(&String::from_utf8_lossy(&out.stderr))
+        ))
+    }
+}
+
 /// Replace the running executable: copy the new file next to it, rename the old one,
-/// then move the new one in place. The old file is removed if Windows allows it.
-#[cfg(windows)]
+/// then move the new one in place. The old file is removed if the OS allows it.
 fn install_binary(new_exe: &Path, current: &Path) -> std::result::Result<(), String> {
-    let staged = current.with_extension("exe.new");
-    let old = current.with_extension("exe.old");
+    let name = current
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "gsync".to_string());
+    let staged = current.with_file_name(format!("{}.new", name));
+    let old = current.with_file_name(format!("{}.old", name));
     let _ = fs::remove_file(&old);
     let _ = fs::remove_file(&staged);
     fs::copy(new_exe, &staged)
@@ -216,31 +272,6 @@ fn install_binary(new_exe: &Path, current: &Path) -> std::result::Result<(), Str
 
 pub fn cmd_update(force: bool, ui: &Ui) -> Result<ExitCode> {
     ui.header();
-    #[cfg(not(windows))]
-    {
-        // Releases currently ship a Windows executable only. Never download
-        // that on Linux: explain how to update instead.
-        let _ = force;
-        let current_version = env!("CARGO_PKG_VERSION").to_string();
-        ui.info(&format!(
-            "Current version: {}",
-            ui.cyan(&format!("v{}", current_version))
-        ));
-        ui.warn("Automatic update is Windows-only for now: releases ship a Windows executable.");
-        ui.detail("On Linux, update from source: git pull in your gsync clone, then 'cargo build --release' (or 'cargo install --path .').");
-        ui.detail("A Linux release asset will make 'gsync update' work here too.");
-        if ui.json {
-            ui.emit_json(&serde_json::json!({
-                "ok": true,
-                "current": current_version,
-                "updated": false,
-                "reason": "automatic update is Windows-only for now",
-            }));
-        }
-        return Ok(ExitCode::SUCCESS);
-    }
-    #[cfg(windows)]
-    {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let current_exe = std::env::current_exe()
         .map_err(|e| Error::Message(format!("Cannot find the gsync executable path: {}", e)))?;
@@ -295,15 +326,32 @@ pub fn cmd_update(force: bool, ui: &Ui) -> Result<ExitCode> {
         ui.info(&format!("Downloading {}...", ui.gray(&asset.name)));
         download(&asset.url, &downloaded).map_err(Error::Message)?;
 
-        let candidate = if asset.name.to_lowercase().ends_with(".zip") {
+        let lower = asset.name.to_lowercase();
+        let candidate = if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+            let extract_dir = tmp.join("extract");
+            extract_tar_gz(&downloaded, &extract_dir).map_err(Error::Message)?;
+            find_binary(&extract_dir).ok_or_else(|| {
+                Error::Message(format!("{} not found inside the downloaded archive.", BIN_NAME))
+            })?
+        } else if lower.ends_with(".zip") {
             let extract_dir = tmp.join("extract");
             extract_zip(&downloaded, &extract_dir).map_err(Error::Message)?;
-            find_gsync_exe(&extract_dir).ok_or_else(|| {
-                Error::Message("gsync.exe not found inside the downloaded zip.".to_string())
+            find_binary(&extract_dir).ok_or_else(|| {
+                Error::Message(format!("{} not found inside the downloaded zip.", BIN_NAME))
             })?
         } else {
             downloaded
         };
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = fs::metadata(&candidate) {
+                let mut perms = meta.permissions();
+                perms.set_mode(perms.mode() | 0o755);
+                let _ = fs::set_permissions(&candidate, perms);
+            }
+        }
 
         // Verify that the downloaded binary runs and reports the release version.
         let check = Command::new(&candidate)
@@ -311,19 +359,19 @@ pub fn cmd_update(force: bool, ui: &Ui) -> Result<ExitCode> {
             .stdin(Stdio::null())
             .output()
             .map_err(|e| {
-                Error::Message(format!("Downloaded gsync.exe cannot run: {}", e))
+                Error::Message(format!("Downloaded {} cannot run: {}", BIN_NAME, e))
             })?;
         let out_text = String::from_utf8_lossy(&check.stdout).trim().to_string();
         let reported = version_from_output(&out_text).ok_or_else(|| {
             Error::Message(format!(
-                "Unexpected version output from downloaded gsync.exe: '{}'",
-                out_text
+                "Unexpected version output from downloaded {}: '{}'",
+                BIN_NAME, out_text
             ))
         })?;
         if reported != latest_version {
             return Err(Error::Message(format!(
-                "Downloaded gsync.exe reports version {} but the release tag is {}.",
-                reported, tag
+                "Downloaded {} reports version {} but the release tag is {}.",
+                BIN_NAME, reported, tag
             )));
         }
         ui.ok(&format!("Downloaded gsync {}", ui.gray(&reported)));
@@ -360,7 +408,6 @@ pub fn cmd_update(force: bool, ui: &Ui) -> Result<ExitCode> {
         }));
     }
     Ok(ExitCode::SUCCESS)
-    }
 }
 
 #[cfg(test)]
@@ -368,16 +415,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_release_and_picks_windows_zip() {
-        let json = r#"{"tag_name":"v0.1.0","assets":[
-            {"name":"gsync-linux.tar.gz","browser_download_url":"https://example.com/l"},
-            {"name":"gsync-windows-x64-v0.1.0.zip","browser_download_url":"https://example.com/w.zip"}
+    fn parses_release_and_picks_platform_asset() {
+        let json = r#"{"tag_name":"v0.1.3","assets":[
+            {"name":"gsync-linux-x64.tar.gz","browser_download_url":"https://example.com/l.tar.gz"},
+            {"name":"gsync-macos-arm64.tar.gz","browser_download_url":"https://example.com/m.tar.gz"},
+            {"name":"gsync-windows-x64.zip","browser_download_url":"https://example.com/w.zip"}
         ]}"#;
         let (tag, assets) = parse_release(json).unwrap();
-        assert_eq!(tag, "v0.1.0");
-        let asset = choose_asset(&assets).unwrap();
-        assert_eq!(asset.name, "gsync-windows-x64-v0.1.0.zip");
-        assert!(choose_asset(&[]).is_err());
+        assert_eq!(tag, "v0.1.3");
+        assert_eq!(
+            choose_asset_for(&assets, "windows").unwrap().name,
+            "gsync-windows-x64.zip"
+        );
+        assert_eq!(
+            choose_asset_for(&assets, "linux").unwrap().name,
+            "gsync-linux-x64.tar.gz"
+        );
+        assert_eq!(
+            choose_asset_for(&assets, "macos").unwrap().name,
+            "gsync-macos-arm64.tar.gz"
+        );
+        assert!(choose_asset_for(&[], "windows").is_err());
+        assert!(choose_asset_for(&assets, "freebsd").is_err());
     }
 
     #[test]
@@ -386,7 +445,10 @@ mod tests {
             name: "gsync-windows-x64.exe".to_string(),
             url: "https://example.com/gsync.exe".to_string(),
         }];
-        assert_eq!(choose_asset(&assets).unwrap().name, "gsync-windows-x64.exe");
+        assert_eq!(
+            choose_asset_for(&assets, "windows").unwrap().name,
+            "gsync-windows-x64.exe"
+        );
     }
 
     #[test]
@@ -398,11 +460,11 @@ mod tests {
 
     #[test]
     fn versions_are_compared_without_v() {
-        assert_eq!(version_from_tag("v0.1.0"), "0.1.0");
+        assert_eq!(version_from_tag("v0.1.3"), "0.1.3");
         assert_eq!(version_from_tag("1.2.3"), "1.2.3");
         assert_eq!(
-            version_from_output("gsync 0.1.0\n"),
-            Some("0.1.0".to_string())
+            version_from_output("gsync 0.1.3\n"),
+            Some("0.1.3".to_string())
         );
         assert_eq!(version_from_output("something else"), None);
     }
