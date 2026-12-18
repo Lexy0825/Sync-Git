@@ -261,3 +261,5 @@ Ideas, bug reports and pull requests are welcome. Open an issue on [GitHub Issue
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+> Note on the name: here "gsync" simply means git sync. This project is not affiliated with NVIDIA or its G-SYNC display technology.
