@@ -1,6 +1,6 @@
 [package]
 name = "gsync"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Synchronize local Git repositories with GitHub using safety snapshots"
 license = "MIT"
