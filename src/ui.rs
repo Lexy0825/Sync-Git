@@ -170,6 +170,20 @@ impl Ui {
     /// Box-drawing table with double lines (╔═╦╗ ║ ╠╬╣ ╚╩╝). Optional header row.
     /// First column in cyan, header in cyan bold, borders in gray.
     pub fn box_table(&self, headers: Option<&[&str]>, rows: &[Vec<String>]) {
+        self.box_table_ex(headers, rows, false);
+    }
+
+    /// Same table as `box_table`, but a ╠═╬═╣ rule separates each data row.
+    pub fn box_table_rows_separated(&self, headers: Option<&[&str]>, rows: &[Vec<String>]) {
+        self.box_table_ex(headers, rows, true);
+    }
+
+    fn box_table_ex(
+        &self,
+        headers: Option<&[&str]>,
+        rows: &[Vec<String>],
+        separate_rows: bool,
+    ) {
         if self.quiet || self.json {
             return;
         }
@@ -212,7 +226,10 @@ impl Ui {
             println!("{}", line);
             println!("{}", rule("╠", "╬", "╣"));
         }
-        for row in rows {
+        for (r, row) in rows.iter().enumerate() {
+            if separate_rows && r > 0 {
+                println!("{}", rule("╠", "╬", "╣"));
+            }
             let mut line = String::new();
             line.push_str(&self.gray("  ║"));
             for i in 0..cols {

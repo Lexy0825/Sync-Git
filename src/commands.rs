@@ -136,13 +136,10 @@ fn list_show(ux: bool, ui: &Ui) -> Result<()> {
     }
 
     if ux {
-        let headers = ["REPO", "LOCAL PATH", "SYNCED COMMIT", "LAST SYNC"];
-        for (i, row) in rows.iter().enumerate() {
-            if i > 0 {
-                ui.blank();
-            }
-            ui.box_table(Some(&headers), std::slice::from_ref(row));
-        }
+        ui.box_table_rows_separated(
+            Some(&["REPO", "LOCAL PATH", "SYNCED COMMIT", "LAST SYNC"]),
+            &rows,
+        );
     } else if !ui.quiet && !ui.json {
         for row in &rows {
             println!(
