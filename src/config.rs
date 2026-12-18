@@ -256,6 +256,7 @@ mod tests {
         assert!(cfg.repos.is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn xdg_config_dir_follows_spec() {
         let home = Path::new("/home/leon");
@@ -275,6 +276,7 @@ mod tests {
         assert_eq!(xdg_config_dir(None, None), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn linux_default_snapshot_dir_is_under_home() {
         assert_eq!(
